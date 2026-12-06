@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codex Subagent Model Routing"
+  short_description: "Configure Codex subagent models and reasoning effort"
+  default_prompt: "Use $codex-subagent-model-routing to configure a Codex subagent with the requested model and reasoning effort."
