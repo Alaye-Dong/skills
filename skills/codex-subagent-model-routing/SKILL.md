@@ -5,30 +5,45 @@ description: Configure and verify a Codex subagent's requested model, provider, 
 
 # Codex subagent model routing
 
-Use this skill when a user requests a particular model, provider, or reasoning effort for a subagent. Follow the active environment's delegation rules and inspect the current spawn tool's description and model catalog: supported model IDs, role constraints, and effort levels can change.
+Use this skill when a user requests a particular model, provider, or reasoning effort for a subagent. Inspect the active environment's spawn schema, role registry, and model catalog before choosing arguments.
+
+## Check the active constraints
+
+- MultiAgent V1 exposes `agent_type` and `fork_context`.
+- MultiAgent V2 exposes `agent_type` and `fork_turns`; `fork_context` is rejected.
+- Under LazyCodex, the PreToolUse guard requires an explicit registered `agent_type`. Omitting `agent_type` is rejected even when `model` is set.
+
+In Codex 0.177.4, `spawn_agent` applies call-level `model` and `reasoning_effort` first, then applies the selected role TOML. A role's `model` and `model_reasoning_effort` overwrite the call-level values. Check the installed role file at `$CODEX_HOME/agents/<role>.toml` or the role list in the live spawn tool description.
+
+When LazyCodex requires a registered role and the role pins its model, a call-level `model` override cannot change it. Select a registered role that already resolves to the requested model and a supported effort. Do not omit `agent_type` to bypass the LazyCodex guard.
 
 ## Configure the call
 
-For `multi_agent_v1__spawn_agent`:
+For the current LazyCodex setup, the implementation worker roles in `~/.omo/omo.jsonc` are configured for `opencode-go/deepseek-v4.1-flash`:
 
-1. Set `model` to the exact provider-qualified ID requested by the user, as advertised by the current tool. Model names under different provider prefixes are distinct routes. If no model was requested, omit `model` to inherit the parent model.
-2. If the user requests a reasoning strength, set `reasoning_effort` to a value supported for that model. If no strength was requested, omit it; the current parameter documentation says the parent effort is inherited. Do not infer the actual level from a model catalog's listed default alone.
-3. Check whether an `agent_type` pins its own model or reasoning effort. Avoid a role whose fixed settings conflict with the request; do not claim an override worked when the tool documents that it cannot be changed.
-4. The following example adapts a call pattern observed for OpenCode Go and requests `high` reasoning effort. It omits `agent_type` and uses `fork_context: true`, which also sends the parent conversation history to the subagent. Use this as an observed starting point for an explicit model override when that context is appropriate, and verify the route when possible. A single successful run does not establish that forking alone causes the route or guarantees the result for other providers.
+- `lazycodex-worker-low`
+- `lazycodex-worker-medium`
+- `lazycodex-worker-high`
+
+Use the matching registered worker role and omit `model` and `reasoning_effort`, since the role owns both. On MultiAgent V2:
 
 ```js
-await tools.multi_agent_v1__spawn_agent({
-  fork_context: true,
-  model: "opencode-go/deepseek-v4.1-flash",
-  reasoning_effort: "high",
-  message: "<bounded subtask>"
+await spawn_agent({
+  task_name: "opencode_worker",
+  message: "<bounded subtask>",
+  agent_type: "lazycodex-worker-medium",
+  fork_turns: "none"
 });
 ```
 
-Substitute the exact requested model ID and a supported effort for other providers. For example, a `codex/...` or `commandcode-plan/...` model is a separate route; check the live catalog rather than assuming that the OpenCode Go model's effort levels apply. If a requested model or level is unavailable, report the limitation instead of silently selecting another.
+On MultiAgent V1, use `fork_context: false` and the same `agent_type`. A V1 full-history fork rejects `agent_type`, so a role-pinned model cannot be combined with a V1 full-history fork.
+
+If no registered role matches the requested model or effort, report the incompatibility or configure a role under `[codex].agents.<role>` in `~/.omo/omo.jsonc`, sync it, and start a new Codex session. Do not silently substitute a different model.
+
+Only when the active surface does not require a registered role and the selected role does not pin these settings, set `model` to the exact provider-qualified ID and `reasoning_effort` to a value supported by that model. Omit `reasoning_effort` when none was requested.
 
 ## Verify and report
 
-A successful spawn, returned nickname, requested model string, or subagent self-report does not establish which model actually ran. When verification is requested or evidence is available, use runtime metadata or a provider usage log that can be correlated with the call. Otherwise report the requested configuration as unverified. Do not launch extra calls solely for verification unless the user requests it.
+A successful spawn, nickname, requested model string, or subagent self-report does not prove which model actually ran. When verification is requested or evidence is available, use runtime metadata or a provider usage log correlated with the call. Otherwise report the requested role configuration as unverified.
 
-Observed on 2026-11-13: a call with `model: "opencode-go/deepseek-v4.1-flash"` and `reasoning_effort: "low"` but without `fork_context: true` was reported by the user to have run on `gpt-6.1-terra`. A retry with the same model and effort, `fork_context: true`, and no explicit role was confirmed by the user's OpenCode Go usage log to have used the requested DeepSeek model. That log displayed the effort as `light`; this observation applies to that call and does not establish a universal mapping for other models or providers.
+An earlier V1 observation outside the LazyCodex guard reported a successful OpenCode Go route with `fork_context: true` and no explicit role. That pattern is rejected by the current LazyCodex guard and does not apply here.
